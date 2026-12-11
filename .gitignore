@@ -14,3 +14,6 @@ id_ed25519.pub
 # ── libvirt / macOS 运行产物 ──
 *.log
 .DS_Store
+
+# ── Lima 实例数据（LIMA_HOME 放在仓库内，避免写到 ~/.lima） ──
+.lima/

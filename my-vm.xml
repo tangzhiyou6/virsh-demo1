@@ -26,13 +26,13 @@
 
     <disk type='file' device='disk'>
       <driver name='qemu' type='qcow2' discard='unmap'/>
-      <source file='/Users/tangzhiyou/Library/Mobile Documents/com~apple~CloudDocs/Documents/software/docker-workspace/virsh-demo1/disks/my-vm.qcow2'/>
+      <source file='virsh-demo1/disks/my-vm.qcow2'/>
       <target dev='vda' bus='virtio'/>
     </disk>
 
     <disk type='file' device='cdrom'>
       <driver name='qemu' type='raw'/>
-      <source file='/Users/tangzhiyou/Library/Mobile Documents/com~apple~CloudDocs/Documents/software/docker-workspace/virsh-demo1/seed/seed.iso'/>
+      <source file='virsh-demo1/seed/seed.iso'/>
       <target dev='sda' bus='scsi'/>
       <readonly/>
     </disk>

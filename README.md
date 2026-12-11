@@ -54,7 +54,7 @@ images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2   # 基础镜像（只读�
 seed/user-data, seed/meta-data # cloud-init 配置
 seed/seed.iso                  # 卷标 CIDATA 的 NoCloud seed（hdiutil makehybrid 生成）
 .ssh/id_ed25519(.pub)          # 登录用密钥，已写入 guest 的 fedora 用户
-vm.sh                          # 日常操作助手：up/down/status/ssh/console/daemon/xml
+vm.sh                          # 日常操作助手：up/down/status/ssh/console/daemon/define/xml
 ```
 
 虚拟机的实际参数：4 vCPU / 4 GiB RAM / 20 GiB 磁盘 / virtio-blk + virtio-scsi(CDROM) /
@@ -148,7 +148,8 @@ virt-xml-validate my-vm.xml domain
 ./vm.sh console     # 串口控制台，Ctrl+] 退出
 ./vm.sh down        # 优雅关机
 ./vm.sh daemon      # 看 virtqemud 是否在跑
-./vm.sh xml         # dumpxml
+./vm.sh define      # 按当前目录重新 define（路径搬动后用它）
+./vm.sh xml         # dumpxml --inactive（看注册的磁盘路径）
 ```
 
 ### 守护进程，以及「域未运行」这个坑
@@ -200,7 +201,96 @@ qemu-img create -f qcow2 -F qcow2 \
 rm -rf /tmp/cidata && mkdir -p /tmp/cidata && cp seed/user-data seed/meta-data /tmp/cidata/
 hdiutil makehybrid -iso -joliet -default-volume-name cidata -o seed/seed.iso /tmp/cidata
 
-# 4. 定义 + 启动
-virsh -c qemu:///session define my-vm.xml
-virsh -c qemu:///session start my-vm
+# 4. 定义 + 启动（define 前会把 XML 里的路径渲染成当前目录的绝对路径）
+./vm.sh define
+./vm.sh up
+```
+
+## 8. 搬家 / 重命名目录后报 `Cannot access storage file`
+
+```
+错误：启动域 'my-vm' 失败
+错误：Cannot access storage file '…/virsh-demo1/seed/seed.iso': No such file or directory
+```
+
+两个原因叠在一起，都不是文件真的丢了：
+
+1. **域定义里记的是老路径**。`my-vm.xml` 为了可移植写成相对路径
+   （`virsh-demo1/disks/my-vm.qcow2`），而 libvirt 是拿**当时 cwd** 把它解析成绝对
+   路径再存进 `~/.config/libvirt/qemu/my-vm.xml` 的。仓库一搬（iCloud → `/Volumes/Samsung`），
+   注册的域仍然指着 iCloud。`./vm.sh up` 现在会先比对
+   `virsh dumpxml --inactive` 里的路径，不一致就按当前目录自动 `define`，所以这个坑已自愈；
+   也可以手动 `./vm.sh define`。
+2. **qcow2 覆盖盘里写死了 backing file 的绝对路径**。搬目录后
+   `disks/my-vm.qcow2` 指向的 `images/…qcow2` 也失效，表现为
+   `Cannot access backing file …`。基础镜像内容没变、只是换了位置，用 `-u`
+   只改指针、不重写数据：
+
+```bash
+qemu-img rebase -u -F qcow2 \
+  -b "$PWD/images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2" \
+  disks/my-vm.qcow2
+
+qemu-img info --backing-chain disks/my-vm.qcow2   # 校验链可读
+./vm.sh up
+```
+
+> 排查顺序：`./vm.sh xml | grep "source file"` 看注册的路径 →
+> `qemu-img info disks/my-vm.qcow2 | grep backing` 看覆盖盘指向 →
+> 再 `./vm.sh define && ./vm.sh up`。
+> 顺带一提，外置盘的卷名变化会重挂到新路径，所以尽量固定目录名，别把 VM 放在 iCloud
+> 「桌面与文稿」这类会被系统搬家的目录里。
+
+## 9. Lima 版：同一台 Fedora 44，不用 libvirt
+
+`fedora44.yaml` + `lima.sh`：用 macOS 原生 `Virtualization.framework`（Lima 的 `vz` 驱动）
+跑同一个 Fedora Cloud Base 44 aarch64，省掉 libvirt/QEMU 那一整套，冷启动 10 秒左右。
+
+| 项 | 值 |
+|---|---|
+| Lima | 2.3.1（Homebrew），`vmType: vz` |
+| 实例 | `fedora44`，4 vCPU / 4 GiB / 20 GiB，镜像复用仓库里的官方 qcow2（sha256 与 Lima 模板一致） |
+| 用户 | `fedora`（uid 501），家目录 `/home/fedora.guest` |
+| SSH | `127.0.0.1:22022` → guest 22（my-vm 的 hostfwd 占了 2222，这里避开） |
+
+```bash
+./lima.sh up                    # 创建/启动并等 SSH 就绪
+./lima.sh ssh                   # 免密登录，可跟命令：./lima.sh ssh 'uname -r'
+./lima.sh status                # limactl list + 端口占用
+./lima.sh shell                 # 走 limactl shell（用 lima 自己的密钥）
+./lima.sh stop                  # 关机
+./lima.sh delete                # 连实例盘一起删（.lima/fedora44）
+
+# 或者直接 ssh（密钥 / 密码 fedora:fedora，仅绑 127.0.0.1）
+ssh -i .ssh/id_ed25519 -p 22022 -o UserKnownHostsFile=.ssh/known_hosts fedora@127.0.0.1
+# 去掉 -o UserKnownHostsFile=.ssh/known_hosts 也行，只是首次连会问一次 "yes"
+# 也可以直接用 lima 生成的 Host 别名（主机密钥已由 lima 钉住）：
+ssh -F .lima/fedora44/ssh.config lima-fedora44
+```
+
+### 三个必须知道的点
+
+1. **`LIMA_HOME` 指到仓库里**。默认是 `~/.lima`，`lima.sh` 把它设成
+   `$PWD/.lima`（已 gitignore），所以裸跑 `limactl list` 会显示"No instance found"——
+   要带上前缀：`LIMA_HOME=$PWD/.lima limactl list`。
+2. **关掉 containerd**。`containerd: {system: false, user: false}`：这个演示不需要容器，
+   不关的话 Lima 会去 `~/Library/Caches/lima` 下载 nerdctl，装不上就直接 fatal。
+3. **密码登录要抢在 cloud-init 前面**。sshd 对同一关键字只认**首次出现**的值，
+   而 cloud-init 的 `50-cloud-init.conf` 写了 `PasswordAuthentication no`，
+   所以配置必须落成 `/etc/ssh/sshd_config.d/00-lima-demo.conf`（`60-` 之类改不动）。
+
+### 从零复现
+
+```bash
+LIMA_HOME=$PWD/.lima limactl start --name=fedora44 --tty=false ./fedora44.yaml
+./lima.sh ssh 'cat /etc/os-release | head -3; uname -r; nproc; df -h / | tail -1'
+```
+
+实测（2026-12-12）：
+
+```
+NAME="Fedora Linux"          VERSION="44 (Cloud Edition)"
+6.19.10-300.fc44.aarch64     4        /dev/vda2 20G 677M 19G 4% /
+hostname=lima-fedora44       home=/home/fedora.guest   btrfs /dev/vda2[/root]
+ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 ```

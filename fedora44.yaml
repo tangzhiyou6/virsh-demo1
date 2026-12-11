@@ -1,0 +1,59 @@
+# Fedora Linux 44 (Cloud Base, aarch64) —— Lima 版，对应本项目的 libvirt my-vm
+#
+#   LIMA_HOME=$PWD/.lima limactl start --name=fedora44 --tty=false ./fedora44.yaml
+#   ssh -i .ssh/id_ed25519 -p 22022 fedora@127.0.0.1
+#
+# 与 my-vm 对齐：4 vCPU / 4 GiB / 20 GiB 盘 / 用户 fedora / 密钥 .ssh/id_ed25519
+minimumLimaVersion: 2.0.0
+
+vmType: vz          # Apple Silicon 原生虚拟化（Virtualization.framework，即 HVF）
+os: Linux
+arch: aarch64
+
+# 直接用仓库里已校验过的官方云镜像，避免重复下载 504 MB
+images:
+- location: "/Volumes/Samsung/virsh-demo1/images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2"
+  arch: aarch64
+  digest: "sha256:55c60a3b80d3616a08705afd0459e75fe9f03c54aba7a46e4002a41a72fa0d5b"
+
+cpus: 4
+memory: 4GiB
+disk: 20GiB
+
+# 不需要 containerd/nerdctl（否则 Lima 会去 ~/Library/Caches/lima 下载 nerdctl）
+containerd:
+  system: false
+  user: false
+
+user:
+  name: fedora
+  shell: /bin/bash
+  passwordlessSudo: true
+
+ssh:
+  localPort: 22022   # my-vm 占了 2222，这里换一个固定端口
+  overVsock: false   # 走 TCP 127.0.0.1:22022，任何 ssh 客户端/工具都能直连
+  loadDotSSHPubKeys: true
+
+provision:
+# 兜底：Fedora 云镜像自带 fedora 用户，cloud-init 未必会把密钥写进去，
+# 这里显式保证项目密钥可登录，并允许密码登录（fedora/fedora，仅绑 127.0.0.1）。
+- mode: system
+  script: |
+    #!/bin/bash
+    set -u
+    KEY1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAKpR97eDHrBiAlSX1NFZ19ttJ3FNff4CeFMS7l4Ijyj my-vm'
+    KEY2='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIWVMTJ5YbtS3Abuhxq3pqWe0C+/bX7lK+v/hQHoKq6L tangzy1129@163.com'
+    H="$(getent passwd fedora | cut -d: -f6)"
+    install -d -m 700 -o fedora -g fedora "$H/.ssh"
+    for k in "$KEY1" "$KEY2" "$(cat /mnt/lima-cidata/user.pub 2>/dev/null)"; do
+      [ -n "$k" ] || continue
+      grep -qxF "$k" "$H/.ssh/authorized_keys" 2>/dev/null || echo "$k" >> "$H/.ssh/authorized_keys"
+    done
+    chown -R fedora:fedora "$H/.ssh"
+    chmod 600 "$H/.ssh/authorized_keys"
+    echo 'fedora:fedora' | chpasswd
+    # sshd 对同一关键字取「首次出现」的值，必须排在 cloud-init 的 50-cloud-init.conf 之前
+    rm -f /etc/ssh/sshd_config.d/60-lima-demo.conf
+    printf 'PasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-lima-demo.conf
+    systemctl reload sshd 2>/dev/null || systemctl restart sshd
