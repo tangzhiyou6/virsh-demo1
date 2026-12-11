@@ -1,0 +1,30 @@
+### host=lima-fedora44 kernel=6.19.10-300.fc44.aarch64 cpus=4
+### cpu-model: -
+### hypervisor: apple
+### sysbench-cpu-1thr (events/s)
+    events per second:  5949.50
+### sysbench-cpu-4thr (events/s)
+    events per second: 22311.33
+### sysbench-memory-1thr (MiB/s, 1M blocks, 10G total)
+10240.00 MiB transferred (49627.87 MiB/sec)
+### openssl-sha256
+    The 'numbers' are in 1000s of bytes per second processed.
+    type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+    sha256          276935.92k   871687.70k  2012786.22k  2889123.16k  3371362.99k  3399301.91k
+### openssl-aes-256-gcm
+    The 'numbers' are in 1000s of bytes per second processed.
+    type             16 bytes     64 bytes    256 bytes   1024 bytes   8192 bytes  16384 bytes
+    AES-256-GCM     185409.79k   720733.59k  2021591.42k  4895642.28k  8111835.82k  8411343.53k
+### fio-randread-4k-qd16
+      read: IOPS=167k, BW=654MiB/s (686MB/s)(9810MiB/15001msec)
+      lat (usec)   : 20=0.01%, 50=3.19%, 100=64.10%, 250=32.54%, 500=0.16%
+### fio-randwrite-4k-qd16
+      write: IOPS=17.9k, BW=69.9MiB/s (73.2MB/s)(1048MiB/15001msec); 0 zone resets
+      lat (usec)   : 2=0.01%, 100=0.01%, 250=0.01%, 500=0.01%, 750=6.05%
+### fio-seqwrite-1M-qd4
+      write: IOPS=730, BW=731MiB/s (766MB/s)(10.7GiB/15001msec); 0 zone resets
+### dd-seqwrite-1G-fdatasync
+    1073741824 bytes (1.1 GB, 1.0 GiB) copied, 0.44966 s, 2.4 GB/s
+### dd-seqread-1G-direct
+    1073741824 bytes (1.1 GB, 1.0 GiB) copied, 0.585376 s, 1.8 GB/s
+### done

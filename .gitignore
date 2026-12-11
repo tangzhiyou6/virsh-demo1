@@ -17,3 +17,4 @@ id_ed25519.pub
 
 # ── Lima 实例数据（LIMA_HOME 放在仓库内，避免写到 ~/.lima） ──
 .lima/
+
