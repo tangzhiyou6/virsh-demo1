@@ -1,0 +1,16 @@
+# ── 大文件：不进 Git（> GitHub 100 MB 硬限制 / 50 MB 警告） ──
+# 基础镜像 504 MB、系统盘 74 MB、seed ISO 0.9 MB，按 README「从零复现」现场下载/生成
+images/*.qcow2
+images/*.raw
+disks/
+seed/seed.iso
+
+# ── 私钥绝不入库 ──
+.ssh/
+id_ed25519
+id_ed25519.pub
+*.pem
+
+# ── libvirt / macOS 运行产物 ──
+*.log
+.DS_Store
