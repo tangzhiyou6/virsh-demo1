@@ -294,3 +294,11 @@ NAME="Fedora Linux"          VERSION="44 (Cloud Edition)"
 hostname=lima-fedora44       home=/home/fedora.guest   btrfs /dev/vda2[/root]
 ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 ```
+
+### 运行时怎么选？
+
+这台机器上现在有四条路：本文的 **Lima(vz)**、第 1-8 节的 **libvirt+QEMU**、本机已装的
+**Apple `container`（1.7.1，VM-per-container）**、以及可选的 **podman machine + libkrun（GPU）**。
+它们的分工、决策表、各自的最佳实践（含踩坑点）见
+[docs/runtime-choice.md](docs/runtime-choice.md)；性能对比见
+[bench/RESULTS.md](bench/RESULTS.md)。
