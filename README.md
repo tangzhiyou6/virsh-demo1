@@ -394,3 +394,27 @@ paths.appRoot   /Volumes/Samsung/data/apple-container/
   否则 513 GiB 稀疏镜像会被展开。
 - Docker Hub 在本机不可达，拉镜像走 `config/config.toml` 里的 `docker.m.daocloud.io`；
   测试用本地 `alpine:3.22` 短名，避免 `docker.io/...` 触发连接超时。
+
+### 10.5 machine 用哪个镜像？（两个坑）
+
+1. **镜像必须自带 `/sbin/init`**。machine 启动时用镜像根文件系统、以
+   `/sbin.machine/init` 作 PID 1，最后 `exec /sbin/init`：
+   - Alpine 基础镜像自带 busybox init，`container machine create alpine:3.22` 直接可用；
+   - 官方 `fedora` / `ubuntu` / `debian` 容器镜像**没有** systemd/init，会报
+     `no PID data from sync pipe`（`container machine logs` 里是
+     `/sbin/init: No such file or directory`）；
+   - 想要 Fedora，用可引导镜像 `quay.io/fedora/fedora-bootc:44`（约 1.8 GB）：
+
+     ```bash
+     container image pull quay.io/fedora/fedora-bootc:44
+     container machine create quay.io/fedora/fedora-bootc:44 --name fedora-44
+     ```
+2. **镜像引用要写“存储里的全名”**。镜像站拉下来的镜像存成
+   `docker.m.daocloud.io/fedora:latest`，但 `container image ls` 只显示短名 `fedora`。
+   写 `fedora:latest` 会被当成新镜像去连 Docker Hub → `HTTPClientError.connectTimeout`；
+   `container image tag` 出短名也不管用（`machine create` 仍会去 registry 解析）。
+   真实引用看 `container image ls --format json` 里的 `name` 字段。
+3. 已知小 bug：1.7.1 的 user setup 对已有 `/home` 的镜像（bootc 就是）会打印
+   `mkdir: cannot create directory '/home': File exists` 并让 `create` 退出码非零，
+   但 machine 已建好、用户和 home 都正常。`./container.sh machine start fedora-44`
+   启动即可；`systemctl is-system-running` 显示 `degraded` 属正常（容器里部分 unit 起不来）。

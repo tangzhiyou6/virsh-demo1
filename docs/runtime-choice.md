@@ -83,6 +83,12 @@ container machine stop dev && container machine delete dev
 （`machine start` 用 `machine run -- true` 引导，CLI 本身没有 start 子命令；
 `machine shell` 直接进 VM，停着会自动引导）。
 
+注意 machine 的镜像是**当根文件系统引导**的，必须自带 `/sbin/init`：官方
+`fedora`/`ubuntu`/`debian` 容器镜像不行（报 `no PID data from sync pipe`），
+Alpine 可以，Fedora 要用 `quay.io/fedora/fedora-bootc:44` 这类 bootc 镜像。
+另外引用必须写成镜像库里的全名（走镜像站的是 `docker.m.daocloud.io/...`），
+短名会触发 Docker Hub 连接超时。
+
 ## 6. libkrun 实践
 
 **主流路径只有一条：podman machine + krunkit provider。**
