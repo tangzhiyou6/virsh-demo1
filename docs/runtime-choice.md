@@ -79,6 +79,9 @@ container machine list
 container machine stop dev && container machine delete dev
 ```
 
+也可以走仓库里的封装：`./container.sh machine {list|start [名字]|stop [名字]|rm <名字>}`
+（`machine start` 用 `machine run -- true` 引导，CLI 本身没有 start 子命令）。
+
 ## 6. libkrun 实践
 
 **主流路径只有一条：podman machine + krunkit provider。**

@@ -319,11 +319,20 @@ ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 | `./container.sh check` | 迁移/启动前置条件自检（卷属主、可写、残留路径、悬空链接…） |
 | `./container.sh migrate` | 数据目录搬家（目标有数据时需 `FORCE=1`） |
 | `./container.sh repair` | 只改写数据目录里残留的旧绝对路径（幂等补刀） |
+| `./container.sh start <容器...>` / `stop <容器...\|--all>` | 启动 / 停止容器 |
+| `./container.sh rm <容器...\|--all> [-f]` | 删除容器（`-f` 可直接删运行中的） |
+| `./container.sh machine list` | 列出 container machine |
+| `./container.sh machine start [名字]` / `stop [名字]` | 启动 / 停止 machine（不带名字用默认 machine） |
+| `./container.sh machine rm <名字>` | 删除 machine（运行中会先 stop） |
 | `./container.sh shell [容器]` / `exec` / `logs` / `run` | 进容器、跑命令、看日志、跑一次性容器 |
-| `./container.sh down` | 停 machine、停容器、停服务 |
+| `./container.sh down` | 停 machine、停容器、停服务（`stop` 只停容器） |
 | `./container.sh rollback` | 回滚到 `~/Library/…bak-*` |
 
 裸敲 `container ...` 默认仍用旧 root；脚本里已 `export CONTAINER_APP_ROOT`。
+
+`container` 1.7.1 没有 `machine start` 子命令，`./container.sh machine start`
+内部用 `container machine run -- true` 把 VM 引导起来后立即返回；`machine stop`
+不写名字时停默认 machine，`machine delete` 必须点名。
 
 ### 10.2 为什么先 `check` 再搬：三个坑
 

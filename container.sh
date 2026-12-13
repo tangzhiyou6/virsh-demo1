@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Apple container 日常操作助手 —— 与 lima.sh / vm.sh 的用法对齐
-#   ./container.sh up|status|down|list|images|run|shell|exec|logs|check|migrate|rollback|test|path
+#   ./container.sh up|status|down|start|stop|rm|list|images|run|shell|exec|logs
+#                  machine {list|start|stop|rm} | check|migrate|rollback|test|path
 #
 # 和 lima.sh 最大的不同：Apple container 的数据目录默认在
 #   ~/Library/Application Support/com.apple.container
@@ -158,6 +159,65 @@ case "${1:-status}" in
 
   down)
     stop_all
+    ;;
+
+  # ── 容器生命周期 ──────────────────────────────────────────────
+  start)
+    shift
+    [ $# -gt 0 ] || { echo "用法: $0 start <容器...>   （先用 $0 list 看有哪些）" >&2; exit 1; }
+    container start "$@"
+    ;;
+
+  stop)
+    shift
+    [ $# -gt 0 ] || { echo "用法: $0 stop <容器...|--all>   （只停容器；停服务用 $0 down）" >&2; exit 1; }
+    container stop "$@"
+    ;;
+
+  rm|delete)
+    shift
+    [ $# -gt 0 ] || { echo "用法: $0 rm <容器...|--all> [-f]   （-f 可删运行中的容器）" >&2; exit 1; }
+    container delete "$@" || {
+      echo "提示：运行中的容器要加 -f，或先 $0 stop <容器>" >&2
+      exit 1
+    }
+    ;;
+
+  # ── container machine 生命周期（CLI 没有 machine start，用 machine run 引导）──
+  machine)
+    shift
+    sub="${1:-list}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+      list|ls)
+        container machine list
+        ;;
+      start)
+        # 不传名字就用默认 machine；true 只是为了让 VM 起来后立即返回
+        if [ $# -gt 0 ]; then
+          container machine run -n "$1" -- true
+        else
+          container machine run -- true
+        fi || exit 1
+        container machine list
+        ;;
+      stop)
+        if [ $# -gt 0 ]; then
+          container machine stop "$1"
+        else
+          container machine stop
+        fi
+        ;;
+      rm|delete)
+        [ $# -gt 0 ] || { echo "用法: $0 machine rm <machine>   （machine delete 必须点名）" >&2; exit 1; }
+        # 运行中先停再删；已停的 stop 会报错，忽略即可
+        container machine stop "$1" >/dev/null 2>&1 || true
+        container machine delete "$1"
+        ;;
+      *)
+        echo "用法: $0 machine {list|start [名字]|stop [名字]|rm <名字>}" >&2
+        exit 1
+        ;;
+    esac
     ;;
 
   list|ls)
@@ -370,7 +430,11 @@ case "${1:-status}" in
     ;;
 
   *)
-    echo "用法: $0 {check|up|status|down|list|images|run ...|shell [容器]|exec <容器> <命令>|logs <容器>|migrate|rollback|test|path}" >&2
+    echo "用法: $0 {check|up|status|down}" >&2
+    echo "      容器: start <容器...> | stop <容器...|--all> | rm <容器...|--all> [-f]" >&2
+    echo "            list | images | run ... | shell [容器] | exec <容器> <命令> | logs <容器>" >&2
+    echo "      machine: machine list | machine start [名字] | machine stop [名字] | machine rm <名字>" >&2
+    echo "      其他: migrate | repair | rollback | test | path" >&2
     exit 1
     ;;
 esac
