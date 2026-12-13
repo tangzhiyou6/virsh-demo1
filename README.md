@@ -409,6 +409,27 @@ paths.appRoot   /Volumes/Samsung/data/apple-container/
      container image pull quay.io/fedora/fedora-bootc:44
      container machine create quay.io/fedora/fedora-bootc:44 --name fedora-44
      ```
+   - Debian/Ubuntu 没有 bootc 镜像，可以用“最小 init 垫片”自己造一个 machine 镜像
+     （和 Alpine 的 dev machine 一样，没有 systemd）：
+
+     ```bash
+     cat >/tmp/init.sh <<'EOF'
+     #!/bin/sh
+     mount -t proc proc /proc 2>/dev/null || true
+     mount -t sysfs sysfs /sys 2>/dev/null || true
+     exec sleep infinity
+     EOF
+     chmod +x /tmp/init.sh
+     container run -d --name deb-shim docker.m.daocloud.io/debian:latest sleep 600
+     container cp /tmp/init.sh deb-shim:/sbin/init
+     container exec deb-shim chmod +x /sbin/init
+     container commit deb-shim docker.m.daocloud.io/debian-machine:13
+     container rm -f deb-shim
+     container machine create docker.m.daocloud.io/debian-machine:13 --name debian-13
+     ```
+
+     实测 `debian-13`：Debian 13.8 / aarch64 / apt 3.0.4 / 内核 6.18.15，
+     用户和 home 正常。没有 systemd，`systemctl` 不可用；要 systemd 就用 bootc 系镜像。
 2. **镜像引用要写“存储里的全名”**。镜像站拉下来的镜像存成
    `docker.m.daocloud.io/fedora:latest`，但 `container image ls` 只显示短名 `fedora`。
    写 `fedora:latest` 会被当成新镜像去连 Docker Hub → `HTTPClientError.connectTimeout`；

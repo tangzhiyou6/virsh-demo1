@@ -88,6 +88,8 @@ container machine stop dev && container machine delete dev
 Alpine 可以，Fedora 要用 `quay.io/fedora/fedora-bootc:44` 这类 bootc 镜像。
 另外引用必须写成镜像库里的全名（走镜像站的是 `docker.m.daocloud.io/...`），
 短名会触发 Docker Hub 连接超时。
+Debian/Ubuntu 没有 bootc 镜像时，可以用 `container run/cp/commit` 给它补一个最小
+`/sbin/init` 再建 machine（见 README 10.5），代价是没有 systemd。
 
 ## 6. libkrun 实践
 
