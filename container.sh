@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Apple container 日常操作助手 —— 与 lima.sh / vm.sh 的用法对齐
 #   ./container.sh up|status|down|start|stop|rm|list|images|run|shell|exec|logs
-#                  machine {list|start|stop|rm} | check|migrate|rollback|test|path
+#                  machine {list|start|stop|rm|shell|inspect}
+#                  check|migrate|rollback|test|path
 #
 # 和 lima.sh 最大的不同：Apple container 的数据目录默认在
 #   ~/Library/Application Support/com.apple.container
@@ -213,8 +214,23 @@ case "${1:-status}" in
         container machine stop "$1" >/dev/null 2>&1 || true
         container machine delete "$1"
         ;;
+      shell)
+        # 直接进 machine；没启动的话 machine run 会先引导，省略名字用默认 machine
+        if [ $# -gt 0 ]; then
+          exec container machine run -n "$1" -i -t
+        fi
+        exec container machine run -i -t
+        ;;
+      inspect)
+        # CLI 本来就支持省略 id（用默认 machine），这里只做透传
+        if [ $# -gt 0 ]; then
+          container machine inspect "$1"
+        else
+          container machine inspect
+        fi
+        ;;
       *)
-        echo "用法: $0 machine {list|start [名字]|stop [名字]|rm <名字>}" >&2
+        echo "用法: $0 machine {list|start [名字]|stop [名字]|rm <名字>|shell [名字]|inspect [名字]}" >&2
         exit 1
         ;;
     esac
@@ -433,7 +449,7 @@ case "${1:-status}" in
     echo "用法: $0 {check|up|status|down}" >&2
     echo "      容器: start <容器...> | stop <容器...|--all> | rm <容器...|--all> [-f]" >&2
     echo "            list | images | run ... | shell [容器] | exec <容器> <命令> | logs <容器>" >&2
-    echo "      machine: machine list | machine start [名字] | machine stop [名字] | machine rm <名字>" >&2
+    echo "      machine: list | start [名字] | stop [名字] | rm <名字> | shell [名字] | inspect [名字]" >&2
     echo "      其他: migrate | repair | rollback | test | path" >&2
     exit 1
     ;;

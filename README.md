@@ -324,6 +324,8 @@ ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 | `./container.sh machine list` | 列出 container machine |
 | `./container.sh machine start [名字]` / `stop [名字]` | 启动 / 停止 machine（不带名字用默认 machine） |
 | `./container.sh machine rm <名字>` | 删除 machine（运行中会先 stop） |
+| `./container.sh machine shell [名字]` | 直接进 machine（没启动会先引导；不带名字用默认） |
+| `./container.sh machine inspect [名字]` | 查看 machine 详情（JSON） |
 | `./container.sh shell [容器]` / `exec` / `logs` / `run` | 进容器、跑命令、看日志、跑一次性容器 |
 | `./container.sh down` | 停 machine、停容器、停服务（`stop` 只停容器） |
 | `./container.sh rollback` | 回滚到 `~/Library/…bak-*` |

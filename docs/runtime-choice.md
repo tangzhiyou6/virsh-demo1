@@ -79,8 +79,9 @@ container machine list
 container machine stop dev && container machine delete dev
 ```
 
-也可以走仓库里的封装：`./container.sh machine {list|start [名字]|stop [名字]|rm <名字>}`
-（`machine start` 用 `machine run -- true` 引导，CLI 本身没有 start 子命令）。
+也可以走仓库里的封装：`./container.sh machine {list|start [名字]|stop [名字]|rm <名字>|shell [名字]|inspect [名字]}`
+（`machine start` 用 `machine run -- true` 引导，CLI 本身没有 start 子命令；
+`machine shell` 直接进 VM，停着会自动引导）。
 
 ## 6. libkrun 实践
 
