@@ -302,3 +302,84 @@ ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 它们的分工、决策表、各自的最佳实践（含踩坑点）见
 [docs/runtime-choice.md](docs/runtime-choice.md)；性能对比见
 [bench/RESULTS.md](bench/RESULTS.md)。
+
+## 10. Apple container 版：数据目录搬到外置盘 + `container.sh`
+
+`container.sh` 把 Apple `container`（1.7.1，VM-per-container）的日常操作做成和
+`lima.sh` 一致的入口，并把数据目录从 `~/Library/Application Support/com.apple.container`
+整体搬到 `/Volumes/Samsung/data/apple-container`（`CONTAINER_APP_ROOT` / `--app-root`）。
+
+### 10.1 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `./container.sh up` | 用外置数据目录启动服务，等 apiserver 就绪 |
+| `./container.sh status` | 服务状态 + 容器 + 磁盘占用 |
+| `./container.sh test` | 5 项功能验证（见 10.3） |
+| `./container.sh check` | 迁移/启动前置条件自检（卷属主、可写、残留路径、悬空链接…） |
+| `./container.sh migrate` | 数据目录搬家（目标有数据时需 `FORCE=1`） |
+| `./container.sh repair` | 只改写数据目录里残留的旧绝对路径（幂等补刀） |
+| `./container.sh shell [容器]` / `exec` / `logs` / `run` | 进容器、跑命令、看日志、跑一次性容器 |
+| `./container.sh down` | 停 machine、停容器、停服务 |
+| `./container.sh rollback` | 回滚到 `~/Library/…bak-*` |
+
+裸敲 `container ...` 默认仍用旧 root；脚本里已 `export CONTAINER_APP_ROOT`。
+
+### 10.2 为什么先 `check` 再搬：三个坑
+
+1. **noowners 卷上 launchd 不加载服务 plist（最致命）**
+   卷按 `noowners` 挂载时，`launchctl bootstrap` 直接失败：
+   `Bootstrap failed: 5: Input/output error`，launchd 日志里的真实原因是
+   `Caller specified a plist with bad ownership/permissions`（122）；而
+   `container system start` 只转述成 `failed to get a response from apiserver`。
+   解决：`sudo diskutil enableOwnership /Volumes/Samsung`（卷级属性，可 `disableOwnership` 还原）。
+   已实测：同一份 plist 在 `~/Library`、`/tmp`、`-owners on` 的 APFS 镜像上都能加载，
+   只在 noowners 卷上失败。
+2. **ext4 镜像基本都是稀疏文件**
+   `snapshots/*/snapshot`、machine 的 `rootfs.ext4` 逻辑大小 513 GiB，实占只有几百 MB。
+   `ditto` 会把空洞展开成真实零写入（实测搬一半就写了 294 GiB）；
+   `rsync --sparse` 正确但要把 2.6 TB 逻辑数据读一遍。
+   `cp -a`（macOS 自带，按 SEEK_HOLE 跳过空洞，`-S` 反而关闭）既快又保稀疏。
+   搬完 `du` 是 4.5 GB、`ls -l` 仍是 513 GB —— 正常，别当成数据损坏。
+3. **元数据里的绝对路径不止 JSON**
+   搬家要改的不只是 `*.json/plist`：
+   - `snapshots/<hash>/snapshot-info` 没有扩展名，漏掉会报
+     `The file “snapshot” couldn’t be opened … no such file`；
+   - `kernels/default.kernel-arm64` 是绝对路径**符号链接**，漏掉会报
+     `default kernel not configured for architecture arm64`；
+   - `kernel.json` 里是 `file:///…/Application%20Support/…`（斜杠转义 + 空格 `%20`），
+     普通字符串替换匹配不到。
+   `migrate` 现在按“所有 <2 MB 的小文件 + 符号链接”处理，三种写法都覆盖。
+
+### 10.3 验证结果（2026-12-13）
+
+```
+paths.appRoot   /Volumes/Samsung/data/apple-container/
+镜像 7 个、容器 centos7-test（amd64）、machine dev 全部保留
+数据目录实占 4.5 GiB（513 GiB 稀疏镜像未被展开）
+```
+
+| `./container.sh test` 项 | 结果 |
+|---|---|
+| arm64 Alpine 原生运行 | ✅ `aarch64` / Alpine Linux |
+| vmnet 网络 | ✅ 拿到 `192.168.64.11/24` |
+| 出网 | ⚠️ `wget https://mirrors.aliyun.com` 超时（宿主本身也连不上 docker.io，需代理；与迁移无关） |
+| 宿主机目录 ↔ 容器双向读写 | ✅ |
+| 命名卷持久化（写 → 另一容器读） | ✅ |
+| 既有 centos7-test（amd64 → Rosetta） | ✅ `CentOS Linux 7.9.2009` / `x86_64` |
+| `container machine run -n dev` | ✅ Alpine 3.22.8，`/dev/vdb 504G` 稀疏盘正常 |
+
+### 10.4 日常注意
+
+- **重启后**服务不会自启，跑一次 `./container.sh up`。
+- **别裸跑 `container system start`**：不带 `--app-root` 会在 `~/Library` 新建一套空数据，
+  看起来像“容器全丢了”。用脚本，或先 `export CONTAINER_APP_ROOT=/Volumes/Samsung/data/apple-container`。
+- 外置盘**拔掉前先 `./container.sh down`**；运行中掉盘 VM 会直接挂，ext4 镜像有损坏风险。
+- `~/Library/Application Support/com.apple.container.bak-20261213-110559` 是迁移前备份（4.3 GB），
+  确认无误后可删；`./container.sh rollback` 会用它。
+- 这块盘现在是 **Owners: Enabled**；若要给别的 Mac/用户用，属主检查可能让对方无权限，
+  必要时 `sudo diskutil disableOwnership /Volumes/Samsung`。
+- 备份/同步这个目录别用 Finder 直接拖、`ditto` 或无 `--sparse` 的 `rsync`，
+  否则 513 GiB 稀疏镜像会被展开。
+- Docker Hub 在本机不可达，拉镜像走 `config/config.toml` 里的 `docker.m.daocloud.io`；
+  测试用本地 `alpine:3.22` 短名，避免 `docker.io/...` 触发连接超时。

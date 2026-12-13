@@ -41,7 +41,8 @@
 
 1. **服务模型**：没有常驻 dockerd，是 per-user launchd，重启机器后不会自己起来。
    ```bash
-   container system status || container system start
+   ./container.sh up                # 数据目录在外置盘，别裸跑 container system start
+   container system status
    container system df          # 镜像/容器/卷占用
    ```
 2. **脚本里用全限定镜像名**，别依赖 docker 的默认前缀解析：
@@ -114,8 +115,11 @@ podman run --rm -it docker.io/library/alpine uname -a
 
 - CLI 面：`machine` 子命令、`system kernel set` / `system df` / `system dns`、
   `run --rosetta` / `--publish-socket` / `--mount` / `-v` 均来自 `container --help` 输出。
-- `container system start` 在本会话被沙箱挡在 `~/Library/LaunchAgents/apiserver.plist`，
-  因此**没有真实跑过容器**；上面的命令是官方用法，不是本机跑通记录。
+- 2026-12-13 已在把数据目录迁到 `/Volumes/Samsung/data/apple-container` 后真实跑通：
+  Alpine arm64 容器、vmnet 网络、bind mount、命名卷、centos7-test（amd64/Rosetta）、
+  `container machine dev` 均验证通过（详见 [README 第 10 节](../README.md)）。
+  两个关键前提：卷必须 `Owners: Enabled`（否则 launchd 拒绝 bootstrap 服务 plist）；
+  复制数据必须保留稀疏文件（用 `cp -a`，别用 `ditto`）。
 - `brew info libkrun` 显示 1.19.8 + 依赖 `libkrunfw/libepoxy/molten-vk`。
 
 外部资料：[apple/container](https://github.com/apple/container)、

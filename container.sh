@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apple container 日常操作助手 —— 与 lima.sh / vm.sh 的用法对齐
-#   ./container.sh up|status|down|list|images|run|shell|exec|logs|migrate|rollback|test|path
+#   ./container.sh up|status|down|list|images|run|shell|exec|logs|check|migrate|rollback|test|path
 #
 # 和 lima.sh 最大的不同：Apple container 的数据目录默认在
 #   ~/Library/Application Support/com.apple.container
@@ -19,6 +19,29 @@ VOLUME_ROOT=/Volumes/Samsung
 
 svc_status() { container system status 2>/dev/null | sed -n 's/^status *//p'; }
 svc_root()   { container system status 2>/dev/null | sed -n 's/^paths.appRoot *//p' | sed 's:/*$::'; }
+
+# launchd 的硬性条件：服务 plist 所在卷必须启用属主（不能是 noowners）。
+# 否则 `container system start` 只会报一句 “failed to get a response from
+# apiserver”，真实原因是 `Bootstrap failed: 5` / “bad ownership/permissions”（122）。
+# 已实测：同一份 plist 在 ~/Library、/tmp、`hdiutil attach -owners on` 的镜像上都
+# 能加载，唯独 noowners 卷上失败。
+volume_check() {
+  if [ ! -d "$VOLUME_ROOT" ]; then
+    echo "外置卷 $VOLUME_ROOT 未挂载" >&2
+    return 1
+  fi
+  if ! mount | grep -q "on $VOLUME_ROOT "; then
+    echo "$VOLUME_ROOT 不是独立挂载点" >&2
+    return 1
+  fi
+  if diskutil info "$VOLUME_ROOT" 2>/dev/null | grep -q 'Owners:[[:space:]]*Disabled'; then
+    echo "$VOLUME_ROOT 是 noowners 挂载：launchd 会拒绝加载其上的服务 plist。" >&2
+    echo "修复（一次性、失败可回退）：" >&2
+    echo "  sudo diskutil enableOwnership $VOLUME_ROOT" >&2
+    return 1
+  fi
+  return 0
+}
 
 wait_ready() {
   printf '等待 apiserver'
@@ -70,17 +93,38 @@ copy_tree() {
 }
 
 rewrite_paths() {
-  local old="$1" new="$2" esc_old esc_new f
-  esc_old="${old//\//\\/}"
-  esc_new="${new//\//\\/}"
-  # 元数据里既有普通路径（plist），也有 JSON 转义过的 \/ 形式（config.json 等），两种都换
+  local old="$1" new="$2" esc_old pct_old f n=0
+  # 元数据里的路径有两种写法：plist 里的 /Users/…，JSON 里的 \/Users\/…
+  # 还有 file:// URL 里把空格写成 %20 的（kernel.json / runtime-configuration.json）。
+  # 用 perl 把 "/" 变成 "\\?/"、空格变成 "(?:%20| )"，一次匹配所有写法。
+  esc_old=$(printf '%s' "$old" | sed 's|/|\\/|g')
+  pct_old=$(printf '%s' "$old" | sed 's| |%20|g; s|/|\\/|g')
+  export RW_OLD="$old" RW_NEW="$new"
+  # 不能按扩展名找：snapshots/<hash>/snapshot-info 就没有扩展名，漏了它容器会报
+  # “The file “snapshot” couldn’t be opened … No such file or directory”。
+  # 策略：所有小文件（元数据都很小；513 GiB 的稀疏镜像按大小排除），
+  # 命中“原始路径”或“JSON 转义的 \/ 形式”才改写。
   while IFS= read -r -d '' f; do
-    sed -i '' -e "s|$old|$new|g" -e "s|$esc_old|$esc_new|g" "$f" 2>/dev/null || true
-  done < <(find "$APP_ROOT" -type f \
-    \( -name '*.json' -o -name '*.plist' -o -name '*.toml' -o -name '*.conf' \) -print0)
+    if grep -qF -- "$old" "$f" 2>/dev/null || grep -qF -- "$esc_old" "$f" 2>/dev/null \
+       || grep -qF -- "$pct_old" "$f" 2>/dev/null; then
+      perl -pi -e 'BEGIN { $o = $ENV{RW_OLD}; $n = $ENV{RW_NEW};
+        $p = join("", map { $_ eq "/" ? "\\\\?/" : $_ eq " " ? "(?:%20| )" : quotemeta($_) } split(//, $o)); }
+        s/$p/$n/g;' "$f" 2>/dev/null && n=$((n+1))
+    fi
+  done < <(find "$APP_ROOT" -type f -size -2000000c -print0)
+  # 符号链接也要改：kernels/default.kernel-arm64 -> …/kernels/vmlinux-…
+  # 漏掉它的话容器会报 “default kernel not configured for architecture arm64”
+  local t
+  while IFS= read -r -d '' f; do
+    t=$(readlink "$f" 2>/dev/null) || continue
+    case "$t" in
+      "$old"/*) ln -sfn "${new}${t#"$old"}" "$f" ;;
+    esac
+  done < <(find "$APP_ROOT" -type l -print0)
   local left
-  left=$(grep -rlF --include='*.json' --include='*.plist' --include='*.toml' \
-    --include='*.conf' "$old" "$APP_ROOT" 2>/dev/null | wc -l | tr -d ' ')
+  left=$(find "$APP_ROOT" -type f -size -2000000c -print0 2>/dev/null |
+    xargs -0 grep -lF -e "$old" -e "$esc_old" -e "$pct_old" 2>/dev/null | wc -l | tr -d ' ')
+  echo "   已改写 $n 个文件"
   echo "   残留旧路径的元数据文件：$left"
   [ "$left" = 0 ]
 }
@@ -95,6 +139,7 @@ case "${1:-status}" in
       fi
       echo "container 服务已在运行（appRoot: $APP_ROOT）"
     else
+      volume_check || exit 1
       start_services || exit 1
     fi
     wait_ready || exit 1
@@ -161,12 +206,72 @@ case "${1:-status}" in
     echo "状态      = $(svc_status)"
     ;;
 
+  repair)
+    # 幂等补刀：只把 APP_ROOT 里残留的旧 root 路径改掉（迁移中断/漏文件时用）
+    volume_check || exit 1
+    rewrite_paths "$OLD_ROOT" "$APP_ROOT" || exit 1
+    ;;
+
+  check)
+    # 迁移/启动的前置条件自检：都是“不满足就会静默失败”的点，先查省事
+    rc=0
+    echo "== 1. 外置卷 =="
+    df -h "$VOLUME_ROOT" 2>/dev/null | tail -1
+    volume_check || rc=1
+    mount | grep " $VOLUME_ROOT " || true
+
+    echo "== 2. 目标目录 =="
+    if [ -d "$APP_ROOT" ]; then
+      echo "存在：$APP_ROOT（实占 $(du -sh "$APP_ROOT" | cut -f1)）"
+      if touch "$APP_ROOT/.write-test" 2>/dev/null; then
+        rm -f "$APP_ROOT/.write-test"; echo "可写：是"
+      else
+        echo "可写：否"; rc=1
+      fi
+      esc_old=$(printf '%s' "$OLD_ROOT" | sed 's|/|\\/|g')
+      pct_old=$(printf '%s' "$OLD_ROOT" | sed 's| |%20|g; s|/|\\/|g')
+      left=$(find "$APP_ROOT" -type f -size -2000000c -print0 2>/dev/null |
+        xargs -0 grep -lF -e "$OLD_ROOT" -e "$esc_old" -e "$pct_old" 2>/dev/null | wc -l | tr -d ' ')
+      echo "元数据里残留旧 root 路径的文件：$left"
+      [ "$left" = 0 ] || rc=1
+      dangling=$(find "$APP_ROOT" -type l ! -exec test -e {} \; -print 2>/dev/null | wc -l | tr -d ' ')
+      echo "悬空符号链接：$dangling"
+      [ "$dangling" = 0 ] || { find "$APP_ROOT" -type l ! -exec test -e {} \; -print 2>/dev/null | sed 's/^/    /'; rc=1; }
+      if compgen -G "$APP_ROOT/kernels/*" >/dev/null; then echo "内核：有"; else echo "内核：缺"; rc=1; fi
+    else
+      echo "不存在（migrate 会创建，至少需要 $(du -sh "$OLD_ROOT" 2>/dev/null | cut -f1) 空间）"
+    fi
+
+    echo "== 3. 源目录 =="
+    if [ -d "$OLD_ROOT" ]; then
+      echo "存在：$OLD_ROOT（实占 $(du -sh "$OLD_ROOT" | cut -f1)）"
+    else
+      echo "不存在：$OLD_ROOT（没有可搬的数据，或已经搬完）"
+    fi
+
+    echo "== 4. 服务状态 =="
+    echo "状态=$(svc_status)；服务 root=$(svc_root)；目标 root=$APP_ROOT"
+    [ "$(svc_status)" = running ] && [ "$(svc_root)" != "$APP_ROOT" ] && {
+      echo "注意：服务正跑在旧 root，migrate 会先把它停掉"
+    }
+    leftover=$(launchctl print gui/$(id -u) 2>/dev/null | grep -c "com\.apple\.container")
+    echo "launchd 中 container 相关条目数：$leftover（migrate 会先全部 stop 再 start）"
+
+    echo "== 5. 已有的容器/镜像（按当前服务 root 读）=="
+    container list -a 2>/dev/null | head -5 || true
+    echo "-----"
+    [ "$rc" = 0 ] && echo "自检通过：可以执行 ./container.sh migrate 或 up" \
+                 || echo "自检有问题，先按上面的提示处理"
+    exit "$rc"
+    ;;
+
   migrate)
     # 默认从 ~/Library 搬到 APP_ROOT；目标已有数据时需 FORCE=1 明确覆盖
     case "$APP_ROOT" in
       */apple-container) ;;
       *) echo "拒绝迁移，APP_ROOT 不像专用目录：$APP_ROOT" >&2; exit 1 ;;
     esac
+    volume_check || exit 1
     [ -d "$OLD_ROOT" ] || { echo "旧数据目录不存在：$OLD_ROOT" >&2; exit 1; }
     if [ -d "$APP_ROOT/containers" ] && [ -n "$(ls -A "$APP_ROOT/containers" 2>/dev/null)" ]; then
       if [ "${FORCE:-0}" != 1 ]; then
@@ -223,37 +328,40 @@ case "${1:-status}" in
   test)
     [ "$(svc_status)" = running ] || { echo "服务未运行，先 ./container.sh up" >&2; exit 1; }
     fail=0
+    # 用本地已有镜像的短名，避免 docker.io 直连超时（镜像已缓存，不会真的拉）
+    IMG="${CTR_IMAGE:-alpine:3.22}"
     echo "== 1/5 基础运行（arm64 原生）=="
-    container run --rm docker.io/library/alpine:3.22 \
+    container run --rm "$IMG" \
       sh -c 'uname -m; head -1 /etc/os-release; hostname' || fail=1
 
     echo "== 2/5 网络（默认 vmnet 网络 + 出网）=="
-    container run --rm docker.io/library/alpine:3.22 \
+    container run --rm "$IMG" \
       sh -c 'ip -4 addr show eth0 | sed -n "s/^ *inet \([^ ]*\).*/\1/p"' || fail=1
-    container run --rm docker.io/library/alpine:3.22 \
+    container run --rm "$IMG" \
       sh -c 'wget -q -T 8 -O /dev/null https://mirrors.aliyun.com && echo 出网=OK || echo 出网=FAIL（可能要走代理）' || true
 
     echo "== 3/5 绑定挂载（宿主目录 ↔ 容器）=="
     mkdir -p .container-test
     echo "from-host-$STAMP" > .container-test/host.txt
-    container run --rm -v "$PWD/.container-test:/mnt" docker.io/library/alpine:3.22 \
+    container run --rm -v "$PWD/.container-test:/mnt" "$IMG" \
       sh -c 'cat /mnt/host.txt; echo from-container > /mnt/container.txt' || fail=1
     echo "宿主看到：$(cat .container-test/container.txt 2>/dev/null || echo '<缺失>')"
 
     echo "== 4/5 命名卷持久化 =="
     container volume create ctest-$STAMP >/dev/null 2>&1
-    container run --rm -v ctest-$STAMP:/data docker.io/library/alpine:3.22 \
+    container run --rm -v ctest-$STAMP:/data "$IMG" \
       sh -c 'echo persisted-$RANDOM > /data/x' || fail=1
-    container run --rm -v ctest-$STAMP:/data docker.io/library/alpine:3.22 cat /data/x || fail=1
+    container run --rm -v ctest-$STAMP:/data "$IMG" cat /data/x || fail=1
     container volume delete ctest-$STAMP >/dev/null 2>&1
 
     echo "== 5/5 已有容器 centos7-test（linux/amd64 → Rosetta）=="
-    if container start centos7-test >/dev/null 2>&1; then
+    if start_out=$(container start centos7-test 2>&1); then
       container exec centos7-test cat /etc/redhat-release || fail=1
       container exec centos7-test uname -m || fail=1
       container stop centos7-test >/dev/null 2>&1
     else
-      echo "    centos7-test 没起来（看 ./container.sh logs centos7-test --boot）"
+      echo "    centos7-test 没起来：$start_out"
+      echo "    （绑定挂载源不存在也会这样，见 container inspect centos7-test 的 mounts）"
       fail=1
     fi
 
@@ -262,7 +370,7 @@ case "${1:-status}" in
     ;;
 
   *)
-    echo "用法: $0 {up|status|down|list|images|run ...|shell [容器]|exec <容器> <命令>|logs <容器>|migrate|rollback|test|path}" >&2
+    echo "用法: $0 {check|up|status|down|list|images|run ...|shell [容器]|exec <容器> <命令>|logs <容器>|migrate|rollback|test|path}" >&2
     exit 1
     ;;
 esac
