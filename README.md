@@ -259,7 +259,7 @@ qemu-img info --backing-chain disks/my-vm.qcow2   # 校验链可读
 ./lima.sh status                # limactl list + 端口占用
 ./lima.sh shell                 # 走 limactl shell（用 lima 自己的密钥）
 ./lima.sh stop                  # 关机
-./lima.sh delete                # 连实例盘一起删（.lima/fedora44）
+./lima.sh delete                # 连实例盘一起删（$LIMA_HOME/fedora44）
 
 # 或者直接 ssh（密钥 / 密码 fedora:fedora，仅绑 127.0.0.1）
 ssh -i .ssh/id_ed25519 -p 22022 -o UserKnownHostsFile=.ssh/known_hosts fedora@127.0.0.1
@@ -270,9 +270,11 @@ ssh -F .lima/fedora44/ssh.config lima-fedora44
 
 ### 三个必须知道的点
 
-1. **`LIMA_HOME` 指到仓库里**。默认是 `~/.lima`，`lima.sh` 把它设成
-   `$PWD/.lima`（已 gitignore），所以裸跑 `limactl list` 会显示"No instance found"——
-   要带上前缀：`LIMA_HOME=$PWD/.lima limactl list`。
+1. **`LIMA_HOME` 只认一套**。`lima.sh` 用 `${LIMA_HOME:-$PWD/.lima}`：shell 里已经
+   设过 `LIMA_HOME`（例如外置盘 `/Volumes/Samsung/data/lima-data`）就沿用，
+   否则落在仓库的 `.lima/`。裸跑 `limactl list` 显示"No instance found"就是没对上，
+   用 `LIMA_HOME=<同一目录> limactl list` 查。**两套 `LIMA_HOME` 会出现两个同名
+   `fedora44`**：改目录后先 `limactl list` 确认 `DIR` 再操作。
 2. **关掉 containerd**。`containerd: {system: false, user: false}`：这个演示不需要容器，
    不关的话 Lima 会去 `~/Library/Caches/lima` 下载 nerdctl，装不上就直接 fatal。
 3. **密码登录要抢在 cloud-init 前面**。sshd 对同一关键字只认**首次出现**的值，
@@ -282,7 +284,8 @@ ssh -F .lima/fedora44/ssh.config lima-fedora44
 ### 从零复现
 
 ```bash
-LIMA_HOME=$PWD/.lima limactl start --name=fedora44 --tty=false ./fedora44.yaml
+export LIMA_HOME=/Volumes/Samsung/data/lima-data   # 与 lima.sh 保持一致
+limactl start --name=fedora44 --tty=false ./fedora44.yaml
 ./lima.sh ssh 'cat /etc/os-release | head -3; uname -r; nproc; df -h / | tail -1'
 ```
 
@@ -294,6 +297,28 @@ NAME="Fedora Linux"          VERSION="44 (Cloud Edition)"
 hostname=lima-fedora44       home=/home/fedora.guest   btrfs /dev/vda2[/root]
 ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 ```
+
+### 从 macOS 访问 guest 里的服务（以 nginx 为例）
+
+```bash
+# guest 内：systemd 正常，装完直接启用
+sudo dnf install -y nginx && sudo systemctl enable --now nginx
+
+# macOS：临时隧道（实测 HTTP 200），然后浏览器开 http://127.0.0.1:8080
+ssh -i .ssh/id_ed25519 -p 22022 -N -L 8080:127.0.0.1:80 fedora@127.0.0.1
+```
+
+guest 拿的是 Lima user-v2 网段（`192.168.5.15/24`），**宿主没有到该网段的路由**，
+所以 `curl http://192.168.5.15/` 会超时。要让端口常驻，在 `fedora44.yaml` 里配：
+
+```yaml
+portForwards:
+- guestPort: 80
+  hostPort: 8080
+```
+
+已有实例生效：`limactl stop fedora44 && limactl start --tty=false --port-forward 8080:80 fedora44`
+（会改写实例目录里的 `lima.yaml`）。端口不想占 8080 就改 `hostPort`。
 
 ### 运行时怎么选？
 

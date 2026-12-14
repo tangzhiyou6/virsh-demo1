@@ -1,6 +1,6 @@
 # Fedora Linux 44 (Cloud Base, aarch64) —— Lima 版，对应本项目的 libvirt my-vm
 #
-#   LIMA_HOME=$PWD/.lima limactl start --name=fedora44 --tty=false ./fedora44.yaml
+#   limactl start --name=fedora44 --tty=false ./fedora44.yaml   # LIMA_HOME 用 lima.sh 里那套
 #   ssh -i .ssh/id_ed25519 -p 22022 fedora@127.0.0.1
 #
 # 与 my-vm 对齐：4 vCPU / 4 GiB / 20 GiB 盘 / 用户 fedora / 密钥 .ssh/id_ed25519
@@ -12,7 +12,7 @@ arch: aarch64
 
 # 直接用仓库里已校验过的官方云镜像，避免重复下载 504 MB
 images:
-- location: "/Volumes/Samsung/virsh-demo1/images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2"
+- location: "/Volumes/Samsung/data/virsh-demo1/images/Fedora-Cloud-Base-Generic-44-1.7.aarch64.qcow2"
   arch: aarch64
   digest: "sha256:55c60a3b80d3616a08705afd0459e75fe9f03c54aba7a46e4002a41a72fa0d5b"
 
@@ -34,6 +34,13 @@ ssh:
   localPort: 22022   # my-vm 占了 2222，这里换一个固定端口
   overVsock: false   # 走 TCP 127.0.0.1:22022，任何 ssh 客户端/工具都能直连
   loadDotSSHPubKeys: true
+
+# 把 guest 的 80 映射到宿主 8080，方便 macOS 直接访问（nginx 演示用）。
+# guest 在 Lima 的 user-v2 网段（192.168.5.15），宿主没有到该网段的路由，
+# 不加转发的话只能走 ssh -L 隧道。
+portForwards:
+- guestPort: 80
+  hostPort: 8080
 
 provision:
 # 兜底：Fedora 云镜像自带 fedora 用户，cloud-init 未必会把密钥写进去，

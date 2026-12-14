@@ -4,8 +4,8 @@
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 
-# 实例数据放在仓库内，避免写入 ~/.lima（也方便整套删掉）
-export LIMA_HOME="$PWD/.lima"
+# 实例数据默认放仓库内；外部已设 LIMA_HOME（例如外置盘）时沿用，避免两套实例
+export LIMA_HOME="${LIMA_HOME:-$PWD/.lima}"
 
 NAME=fedora44
 PORT=22022
