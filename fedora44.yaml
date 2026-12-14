@@ -35,12 +35,13 @@ ssh:
   overVsock: false   # 走 TCP 127.0.0.1:22022，任何 ssh 客户端/工具都能直连
   loadDotSSHPubKeys: true
 
-# 把 guest 的 80 映射到宿主 8080，方便 macOS 直接访问（nginx 演示用）。
+# 把 guest 的 80 映射到宿主 8081（8080 留给 libvirt 的 debian13 VM），
+# 方便 macOS 直接访问（nginx 演示用）。
 # guest 在 Lima 的 user-v2 网段（192.168.5.15），宿主没有到该网段的路由，
 # 不加转发的话只能走 ssh -L 隧道。
 portForwards:
 - guestPort: 80
-  hostPort: 8080
+  hostPort: 8081
 
 provision:
 # 兜底：Fedora 云镜像自带 fedora 用户，cloud-init 未必会把密钥写进去，

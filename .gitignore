@@ -20,3 +20,6 @@ id_ed25519.pub
 
 # ── container.sh test 的绑定挂载产物 ──
 .container-test/
+
+# ── debian13 的 seed ISO（可现场生成） ──
+seed-debian13/seed.iso

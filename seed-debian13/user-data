@@ -1,0 +1,32 @@
+#cloud-config
+hostname: debian13
+fqdn: debian13.local
+preserve_hostname: false
+manage_etc_hosts: true
+
+users:
+  - name: debian
+    gecos: Debian
+    groups: [sudo, adm]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: false
+    plain_text_passwd: debian
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAKpR97eDHrBiAlSX1NFZ19ttJ3FNff4CeFMS7l4Ijyj my-vm
+
+ssh_pwauth: true
+disable_root: true
+
+chpasswd:
+  expire: false
+  list: |
+    debian:debian
+
+growpart:
+  mode: auto
+  devices: ['/']
+resize_rootfs: true
+
+runcmd:
+  - [systemctl, enable, --now, ssh]

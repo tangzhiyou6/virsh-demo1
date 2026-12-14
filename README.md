@@ -304,8 +304,8 @@ ssh 免密 + 密码均可登录      https=200（guest 可直连外网）
 # guest 内：systemd 正常，装完直接启用
 sudo dnf install -y nginx && sudo systemctl enable --now nginx
 
-# macOS：临时隧道（实测 HTTP 200），然后浏览器开 http://127.0.0.1:8080
-ssh -i .ssh/id_ed25519 -p 22022 -N -L 8080:127.0.0.1:80 fedora@127.0.0.1
+# macOS：临时隧道（实测 HTTP 200），然后浏览器开 http://127.0.0.1:8081
+ssh -i .ssh/id_ed25519 -p 22022 -N -L 8081:127.0.0.1:80 fedora@127.0.0.1
 ```
 
 guest 拿的是 Lima user-v2 网段（`192.168.5.15/24`），**宿主没有到该网段的路由**，
@@ -314,11 +314,12 @@ guest 拿的是 Lima user-v2 网段（`192.168.5.15/24`），**宿主没有到�
 ```yaml
 portForwards:
 - guestPort: 80
-  hostPort: 8080
+  hostPort: 8081
 ```
 
-已有实例生效：`limactl stop fedora44 && limactl start --tty=false --port-forward 8080:80 fedora44`
-（会改写实例目录里的 `lima.yaml`）。端口不想占 8080 就改 `hostPort`。
+已有实例生效：`limactl stop fedora44 && limactl start --tty=false --port-forward 8081:80 fedora44`
+（会改写实例目录里的 `lima.yaml`）。端口不想占 8081 就改 `hostPort`；
+8080 留给 libvirt 的 `debian13` VM（见 `debian13-vm.xml`），别撞。
 
 ### 运行时怎么选？
 
@@ -464,3 +465,58 @@ paths.appRoot   /Volumes/Samsung/data/apple-container/
    `mkdir: cannot create directory '/home': File exists` 并让 `create` 退出码非零，
    但 machine 已建好、用户和 home 都正常。`./container.sh machine start fedora-44`
    启动即可；`systemctl is-system-running` 显示 `degraded` 属正常（容器里部分 unit 起不来）。
+
+### 10.6 从宿主机访问 machine 里的服务（端口转发）
+
+**machine 没有端口发布能力**：`container run -p 8080:80` 那套只对容器有效，
+`container machine create/run/set` 都没有 `-p`。machine 是直接挂在 vmnet 网段上的，
+宿主用 `machine list` 里那个 IP 就能直连（实测 `http://192.168.65.x/` 返回 200）。
+
+但 **IP 会变**：重建 machine 后从 `192.168.65.3` 变成了 `192.168.65.2`；
+重启也可能重排。想要一个固定的 `127.0.0.1:8082`，用仓库里的宿主侧转发：
+
+```bash
+./container.sh machine fwd debian-13 8082 80
+# 转发 127.0.0.1:8082 -> debian-13(192.168.65.2):80  （Ctrl-C 退出）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/   # 200
+```
+
+参数顺序是 `fwd [机器名] [宿主端口] [guest端口]`：省略机器名就用默认 machine，
+宿主端口默认 8082（8080 给 libvirt 的 debian13 VM，8081 给 lima）、guest 端口默认 80。
+实现是 `machine-fwd.py`（纯标准库 TCP 中继，
+每个新连接重新 `container machine inspect` 取 IP，machine 重启换 IP 也能跟上），
+和 lima 的 `portForwards: 80->8080` 是同一个思路的两种实现。
+
+## 11. Debian 13 实例（debian13）
+
+同一套 libvirt/HVF 方案上再起一台 **Debian 13 (trixie) 13.8 aarch64** Cloud 虚拟机，
+与 my-vm 并存（独立域、独立磁盘、独立端口），`debian13-vm.xml` 由 `my-vm.xml` 改写而来。
+
+| 项 | 值 |
+|---|---|
+| 域 / 主机名 | `debian13` / `debian13` |
+| 基础镜像 | `images/debian-13-genericcloud-arm64.qcow2`（20261209-2687，sha512 已校验） |
+| 系统盘 | `disks/debian13.qcow2`（20 GiB 覆盖盘，backing = 上面的镜像） |
+| cloud-init | `seed-debian13/{user-data,meta-data}` + `seed.iso`（同 hdiutil CIDATA） |
+| 登录 | `ssh -i .ssh/id_ed25519 -p 2223 debian@127.0.0.1`（密码 `debian/debian`） |
+| 规格 | 4 vCPU / 4 GiB / virtio-blk + virtio-scsi CDROM / virtio-net（hostfwd 2223） |
+
+```bash
+# 从零复现
+curl -L -o images/debian-13-genericcloud-arm64.qcow2 \
+  https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2
+qemu-img create -f qcow2 -F qcow2 \
+  -b "$PWD/images/debian-13-genericcloud-arm64.qcow2" disks/debian13.qcow2 20G
+rm -rf /tmp/cidata && mkdir -p /tmp/cidata && cp seed-debian13/{user-data,meta-data} /tmp/cidata/
+hdiutil makehybrid -iso -joliet -default-volume-name cidata -o seed-debian13/seed.iso /tmp/cidata
+./debian13.sh define && ./debian13.sh up
+```
+
+日常操作：`./debian13.sh up|down|status|ssh|console`。`debian13-vm.xml` 里磁盘写的是绝对路径，
+仓库换位置后跑一次 `./debian13.sh define`，它会按当前 `$PWD` 重新渲染再 define。
+
+已验证（2026-12-14）：cloud-init `status: done`、根分区扩容到 20 GiB、SSH key 免密登录、
+guest 重启后十余秒内 SSH 恢复、guest 内 `enp0s8 = 10.0.2.15`。
+
+> 与 Fedora 版的差异：Debian genericcloud 镜像**没有预装 qemu-guest-agent**，
+> 所以 `virsh domifaddr --source agent` 查不到 IP，属正常；guest 出网走 QEMU user-mode NAT。

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Apple container 日常操作助手 —— 与 lima.sh / vm.sh 的用法对齐
 #   ./container.sh up|status|down|start|stop|rm|list|images|run|shell|exec|logs
-#                  machine {list|start|stop|rm|shell|inspect}
+#                  machine {list|start|stop|rm|shell|inspect|fwd}
 #                  check|migrate|rollback|test|path
 #
 # 和 lima.sh 最大的不同：Apple container 的数据目录默认在
@@ -229,8 +229,18 @@ case "${1:-status}" in
           container machine inspect
         fi
         ;;
+      fwd|forward)
+        # machine 没有 -p，用宿主侧转发把固定 localhost 端口接到 machine IP
+        name=""; hostp=8082; guestp=80
+        [ $# -gt 0 ] && { name="$1"; shift; }
+        [ $# -gt 0 ] && { hostp="$1"; shift; }
+        [ $# -gt 0 ] && { guestp="$1"; }
+        fwd_args=(-l "$hostp" -g "$guestp")
+        [ -n "$name" ] && fwd_args+=(-n "$name")
+        exec python3 "$PWD/machine-fwd.py" "${fwd_args[@]}"
+        ;;
       *)
-        echo "用法: $0 machine {list|start [名字]|stop [名字]|rm <名字>|shell [名字]|inspect [名字]}" >&2
+        echo "用法: $0 machine {list|start [名字]|stop [名字]|rm <名字>|shell [名字]|inspect [名字]|fwd [名字] [宿主端口] [guest端口]}" >&2
         exit 1
         ;;
     esac
